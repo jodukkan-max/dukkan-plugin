@@ -234,9 +234,16 @@ class Dukkan_Plugin_Elementor_API {
 		) );
 
 		register_rest_route( self::NAMESPACE, '/site-logo', array(
-			'methods'             => WP_REST_Server::READABLE,
-			'callback'            => array( $this, 'get_site_logo' ),
-			'permission_callback' => array( $this, 'check_permissions' ),
+			array(
+				'methods'             => WP_REST_Server::READABLE,
+				'callback'            => array( $this, 'get_site_logo' ),
+				'permission_callback' => array( $this, 'check_permissions' ),
+			),
+			array(
+				'methods'             => WP_REST_Server::CREATABLE,
+				'callback'            => array( $this, 'set_site_logo' ),
+				'permission_callback' => array( $this, 'check_logo_permissions' ),
+			),
 		) );
 
 		register_rest_route( self::NAMESPACE, '/loop-theme', array(
@@ -1224,6 +1231,85 @@ class Dukkan_Plugin_Elementor_API {
 			'logo'             => $logo_url ? $logo_url : '',
 			'logo_mobile'      => $logo_mobile_url ? $logo_mobile_url : '',
 		) );
+	}
+
+	/**
+	 * Permission callback for changing the site logo — WooCommerce edit access
+	 * plus the rights the Customizer's logo control needs.
+	 *
+	 * @param WP_REST_Request $request
+	 * @return bool|WP_Error
+	 */
+	public function check_logo_permissions( WP_REST_Request $request ) {
+		if ( ! wc_rest_check_manager_permissions( 'settings', 'edit' ) || ! current_user_can( 'upload_files' ) || ! current_user_can( 'edit_theme_options' ) ) {
+			return new WP_Error(
+				'woocommerce_rest_cannot_edit',
+				__( 'Sorry, you cannot change the site logo.', 'dukkan-plugin' ),
+				array( 'status' => rest_authorization_required_code() )
+			);
+		}
+		return true;
+	}
+
+	/**
+	 * POST /site-logo — sets the site's header logo (Customizer > Header > Logo)
+	 * from an uploaded image (multipart field `file`): PNG, JPG, WebP, GIF or
+	 * SVG, up to 5 MB. The image goes into the Media Library and becomes both
+	 * the `custom_logo` theme mod and the `site_logo` option (WordPress lets
+	 * `site_logo` win, so both must match). The whole site's cache is cleared,
+	 * since the header is on every page. Answers like GET /site-logo, plus `id`.
+	 *
+	 * @param WP_REST_Request $request
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public function set_site_logo( WP_REST_Request $request ) {
+		$files = $request->get_file_params();
+		$file  = isset( $files['file'] ) && is_array( $files['file'] ) ? $files['file'] : null;
+		if ( ! $file || ! empty( $file['error'] ) || empty( $file['tmp_name'] ) || ! is_file( $file['tmp_name'] ) ) {
+			return new WP_Error( 'dukkan_logo_missing', __( 'Send the logo image in the "file" field.', 'dukkan-plugin' ), array( 'status' => 400 ) );
+		}
+		if ( (int) filesize( $file['tmp_name'] ) > 5 * MB_IN_BYTES ) {
+			return new WP_Error( 'dukkan_logo_too_large', __( 'The logo must be 5 MB or smaller.', 'dukkan-plugin' ), array( 'status' => 413 ) );
+		}
+		$name    = sanitize_file_name( isset( $file['name'] ) ? (string) $file['name'] : 'logo.png' );
+		$check   = wp_check_filetype_and_ext( $file['tmp_name'], $name );
+		$allowed = array( 'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml' );
+		if ( empty( $check['type'] ) || ! in_array( $check['type'], $allowed, true ) ) {
+			return new WP_Error( 'dukkan_logo_type', __( 'Use a PNG, JPG, WebP, GIF or SVG image.', 'dukkan-plugin' ), array( 'status' => 415 ) );
+		}
+		if ( ! empty( $check['proper_filename'] ) ) {
+			$name = $check['proper_filename'];
+		}
+
+		require_once ABSPATH . 'wp-admin/includes/file.php';
+		require_once ABSPATH . 'wp-admin/includes/media.php';
+		require_once ABSPATH . 'wp-admin/includes/image.php';
+		$id = media_handle_sideload(
+			array(
+				'name'     => $name,
+				'tmp_name' => $file['tmp_name'],
+			),
+			0,
+			null,
+			array( 'post_title' => sprintf( /* translators: %s: site name. */ __( '%s logo', 'dukkan-plugin' ), get_bloginfo( 'name' ) ) )
+		);
+		if ( is_wp_error( $id ) ) {
+			return new WP_Error( 'dukkan_logo_save_failed', $id->get_error_message(), array( 'status' => 500 ) );
+		}
+
+		set_theme_mod( 'custom_logo', (int) $id );
+		update_option( 'site_logo', (int) $id );
+
+		// The header is on every page (Dukkan auto-purge mu-plugin).
+		if ( function_exists( 'dukkan_auto_purge_full_site' ) ) {
+			dukkan_auto_purge_full_site();
+		}
+
+		$response = $this->get_site_logo( $request );
+		$data     = $response->get_data();
+		$data['id'] = (int) $id;
+		$response->set_data( $data );
+		return $response;
 	}
 
 	/**

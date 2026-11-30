@@ -1,10 +1,16 @@
 # Dukkan Plugin — Work Log & Structure
 
-> Last updated: v1.0.76 — November 28, 2026 — Elementor API accent colours + media texts, TranslatePress settings over REST
+> Last updated: v1.0.77 — November 30, 2026 — set the site logo from the app (`POST /site-logo`)
 
 ---
 
 ## Recent Changes
+
+### v1.0.77 — Site logo from the app — `api/class-dukkan-plugin-elementor-api.php`
+
+- **`POST /dukkan-elementor/v1/site-logo`** (multipart field `file`): sets the website's header logo from the app's More > Store Settings > Website logo. PNG, JPG, WebP, GIF or SVG up to 5 MB (checked by content, not just the name: 415 otherwise; 413 if too large; 400 without a file). The image goes into the Media Library and becomes both the `custom_logo` theme mod and the `site_logo` option (WordPress lets `site_logo` win, so both are set). Then the whole site's cache is refreshed through the auto-purge mu-plugin (`dukkan_auto_purge_full_site()`), since the logo is in every page's header and footer. Answers like `GET /site-logo`, plus `id`.
+- Permission: WooCommerce settings edit (the app's store keys) plus `upload_files` and `edit_theme_options`. Anonymous or wrong keys: 401.
+- Tested on omranisaimed.com (hot-patched before the release): 401 without keys, 415 for a text file named `.png`, a PNG set as logo and shown in header and footer, cached pages refreshed within seconds.
 
 ### v1.0.76 — Elementor API + TranslatePress — `api/class-dukkan-plugin-elementor-api.php`, `api/class-dukkan-plugin-translatepress.php`
 
