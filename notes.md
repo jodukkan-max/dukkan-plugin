@@ -1,10 +1,16 @@
 # Dukkan Plugin — Work Log & Structure
 
-> Last updated: v1.0.79 — December 1, 2026 — WhatsApp button settings from the app
+> Last updated: v1.0.80 — December 1, 2026 — offer routes require the store keys
 
 ---
 
 ## Recent Changes
+
+### v1.0.80 — Offer routes locked — `api/class-dukkan-plugin-dynamic-pricing-api.php`
+
+- **Security fix:** every `dukkan-dynamic-pricing/v1` route (`/rules`, `/rules/{uid}`, `/products/search`, `/status`) used `permission_callback => __return_true`, so anyone could read, create, change or delete a store's pricing rules and search its products without logging in. Reads now need WooCommerce settings read access, writes need settings edit access (`can_read()` / `can_edit()`), the same as the app's other Dukkan routes: the store keys, or a logged-in shop manager. No keys or wrong keys: 401.
+- The app sends the keys on these calls from this version on (older app builds get 401 on Offers until updated). The AI assistant calls the routes in-process as an admin and is unaffected.
+- Note: anonymous 200 answers to these routes could sit in the nginx page cache; the two cached copies (dakkaakadima, templates-dukkan) were deleted.
 
 ### v1.0.79 — WhatsApp button from the app — `admin/class-dukkan-plugin-whatsapp-button.php`
 

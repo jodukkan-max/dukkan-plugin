@@ -118,48 +118,62 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 	// Route Registration
 	// -------------------------------------------------------------------------
 
+	/**
+	 * Only the store's own app or admins may read or change offers: the
+	 * store's WooCommerce keys (sent by the app, like its other Dukkan routes)
+	 * or a logged-in user who manages the shop. Before 1.0.80 these routes
+	 * were open to anyone.
+	 */
+	public function can_read() {
+		return function_exists( 'wc_rest_check_manager_permissions' ) && wc_rest_check_manager_permissions( 'settings', 'read' );
+	}
+
+	public function can_edit() {
+		return function_exists( 'wc_rest_check_manager_permissions' ) && wc_rest_check_manager_permissions( 'settings', 'edit' );
+	}
+
 	public function register_routes() {
 
 		register_rest_route( 'dukkan-dynamic-pricing/v1', '/rules', array(
 			'methods'             => 'GET',
 			'callback'            => array( $this, 'get_rules' ),
-			'permission_callback' => '__return_true',
+			'permission_callback' => array( $this, 'can_read' ),
 		));
 
 		register_rest_route( 'dukkan-dynamic-pricing/v1', '/rules', array(
 			'methods'             => 'POST',
 			'callback'            => array( $this, 'create_rule' ),
-			'permission_callback' => '__return_true',
+			'permission_callback' => array( $this, 'can_edit' ),
 		));
 
 		register_rest_route( 'dukkan-dynamic-pricing/v1', '/rules/(?P<uid>[a-zA-Z0-9_]+)', array(
 			'methods'             => 'GET',
 			'callback'            => array( $this, 'get_rule' ),
-			'permission_callback' => '__return_true',
+			'permission_callback' => array( $this, 'can_read' ),
 		));
 
 		register_rest_route( 'dukkan-dynamic-pricing/v1', '/rules/(?P<uid>[a-zA-Z0-9_]+)', array(
 			'methods'             => 'PUT',
 			'callback'            => array( $this, 'update_rule' ),
-			'permission_callback' => '__return_true',
+			'permission_callback' => array( $this, 'can_edit' ),
 		));
 
 		register_rest_route( 'dukkan-dynamic-pricing/v1', '/rules/(?P<uid>[a-zA-Z0-9_]+)', array(
 			'methods'             => 'DELETE',
 			'callback'            => array( $this, 'delete_rule' ),
-			'permission_callback' => '__return_true',
+			'permission_callback' => array( $this, 'can_edit' ),
 		));
 
 		register_rest_route( 'dukkan-dynamic-pricing/v1', '/products/search', array(
 			'methods'             => 'GET',
 			'callback'            => array( $this, 'search_products' ),
-			'permission_callback' => '__return_true',
+			'permission_callback' => array( $this, 'can_read' ),
 		));
 
 		register_rest_route( 'dukkan-dynamic-pricing/v1', '/status', array(
 			'methods'             => 'GET',
 			'callback'            => array( $this, 'get_status' ),
-			'permission_callback' => '__return_true',
+			'permission_callback' => array( $this, 'can_read' ),
 		));
 	}
 
