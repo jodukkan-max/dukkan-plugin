@@ -1,10 +1,16 @@
 # Dukkan Plugin — Work Log & Structure
 
-> Last updated: v1.0.78 — December 1, 2026 — WhatsApp Number tab and home page WhatsApp button
+> Last updated: v1.0.79 — December 1, 2026 — WhatsApp button settings from the app
 
 ---
 
 ## Recent Changes
+
+### v1.0.79 — WhatsApp button from the app — `admin/class-dukkan-plugin-whatsapp-button.php`
+
+- **`GET /dukkan-general-api/v1/whatsapp-button`** returns `enabled`, `number` and `active`; **`POST`** saves `enabled` and/or `number` (400 for a number outside 8 to 15 digits, or when turning it on with no number) and refreshes cached pages. Used by the app's Features > WhatsApp.
+- Same store-key authentication as the app's other routes (WooCommerce settings read / edit). Without keys: 401.
+- Tested on dakkaakadima.com (hot-patched before the release), from WP-CLI and from the app.
 
 ### v1.0.78 — WhatsApp Number tab — `admin/class-dukkan-plugin-whatsapp-button.php`
 

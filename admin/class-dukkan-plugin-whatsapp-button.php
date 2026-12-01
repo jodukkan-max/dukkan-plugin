@@ -7,6 +7,8 @@
  * chat with that number (wa.me link).
  *
  * Option: dukkan_whatsapp_button = array( 'enabled' => 0|1, 'number' => '+962…' ).
+ * The app reads and saves it through GET/POST /dukkan-general-api/v1/whatsapp-button
+ * (store keys, like the app's other routes) since 1.0.79.
  *
  * @since 1.0.78
  */
@@ -26,6 +28,62 @@ class Dukkan_WhatsApp_Button {
 			add_action( 'admin_post_' . self::ACTION, array( $this, 'save' ) );
 		}
 		add_action( 'wp_footer', array( $this, 'button' ) );
+		add_action( 'rest_api_init', array( $this, 'routes' ) );
+	}
+
+	/** For the app: read and save the switch and number. */
+	public function routes() {
+		register_rest_route(
+			'dukkan-general-api/v1',
+			'/whatsapp-button',
+			array(
+				array(
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => array( $this, 'rest_get' ),
+					'permission_callback' => function () {
+						return function_exists( 'wc_rest_check_manager_permissions' ) && wc_rest_check_manager_permissions( 'settings', 'read' );
+					},
+				),
+				array(
+					'methods'             => WP_REST_Server::EDITABLE,
+					'callback'            => array( $this, 'rest_save' ),
+					'permission_callback' => function () {
+						return function_exists( 'wc_rest_check_manager_permissions' ) && wc_rest_check_manager_permissions( 'settings', 'edit' );
+					},
+					'args'                => array(
+						'enabled' => array( 'type' => 'boolean' ),
+						'number'  => array( 'type' => 'string' ),
+					),
+				),
+			)
+		);
+	}
+
+	private static function payload(): array {
+		$s = self::settings();
+		return array( 'enabled' => $s['enabled'], 'number' => $s['number'], 'active' => self::active() );
+	}
+
+	public function rest_get() {
+		return rest_ensure_response( self::payload() );
+	}
+
+	public function rest_save( WP_REST_Request $request ) {
+		$s = self::settings();
+		$enabled = $request->has_param( 'enabled' ) ? (bool) $request->get_param( 'enabled' ) : $s['enabled'];
+		$number  = $request->has_param( 'number' ) ? sanitize_text_field( (string) $request->get_param( 'number' ) ) : $s['number'];
+		$digits  = self::digits( $number );
+		if ( '' !== $digits && ( strlen( $digits ) < 8 || strlen( $digits ) > 15 ) ) {
+			return new WP_Error( 'dukkan_whatsapp_bad_number', __( 'Enter the number with the country code, e.g. +962791234567.', 'dukkan-plugin' ), array( 'status' => 400 ) );
+		}
+		if ( $enabled && '' === $digits ) {
+			return new WP_Error( 'dukkan_whatsapp_no_number', __( 'Add a WhatsApp number to turn the button on.', 'dukkan-plugin' ), array( 'status' => 400 ) );
+		}
+		update_option( self::OPTION, array( 'enabled' => $enabled ? 1 : 0, 'number' => '' === $digits ? '' : '+' . $digits ) );
+		if ( function_exists( 'dukkan_auto_purge_full_site' ) ) {
+			dukkan_auto_purge_full_site();
+		}
+		return rest_ensure_response( self::payload() );
 	}
 
 	/** Saved settings with defaults. */
