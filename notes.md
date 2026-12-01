@@ -1,10 +1,17 @@
 # Dukkan Plugin — Work Log & Structure
 
-> Last updated: v1.0.82 — December 1, 2026 — product offer fixes (edit targets, coupons, several product rules)
+> Last updated: v1.0.83 — December 1, 2026 — low stock alerts endpoint for the app
 
 ---
 
 ## Recent Changes
+
+### v1.0.83 — Low stock alerts — `api/class-dukkan-plugin-stock-alerts.php`
+
+- **New:** `GET /dukkan-general-api/v1/stock-alerts` (store keys, product read permission): published products AND variations that are out of stock or low, by WooCommerce's own rules (product threshold, a variation falls back to its parent's, else `woocommerce_notify_low_stock_amount`). Variable parents aren't listed when their variations are. One query on `wc_product_meta_lookup`. Response `{threshold, notify_low, notify_out, out_count, low_count, items[], truncated}`; `?counts_only=1` for the home card, `?limit=1..1000` (default 500).
+- **New:** `POST /dukkan-general-api/v1/stock-alerts/settings` `{threshold?, notify_low?, notify_out?}` → the store's own options (also used by WooCommerce's stock emails); settings edit permission.
+- **Why:** the app counted low stock with `wc/v3/products?low_in_stock=true`, a filter wc/v3 doesn't support, so every product was counted (Sense Makeup 1,586 instead of 2), and variations were never seen (Footballista: 337 low, 318 out, all by size).
+- Tested on four stores (direct) and on templates-dukkan.com over HTTP with store keys (401 without; settings saved and restored).
 
 ### v1.0.82 — Product offer fixes — `api/class-dukkan-plugin-dynamic-pricing-api.php`
 
