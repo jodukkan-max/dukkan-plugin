@@ -640,7 +640,7 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 				'method_option' => $pm,
 				'products'      => array_map( 'strval', $pids ),
 			);
-		} else {
+		} elseif ( empty( $body['replace_targets'] ) ) {
 			$new_pm = isset( $body['product_method'] ) ? sanitize_text_field( $body['product_method'] ) : null;
 			foreach ( $old['conditions'] as $oc ) {
 				if ( 'product__product' === ( $oc['type'] ?? '' ) ) {
@@ -684,7 +684,7 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 				'method_option'      => $cm,
 				'product_categories' => array_map( 'strval', $cids ),
 			);
-		} else {
+		} elseif ( empty( $body['replace_targets'] ) ) {
 			$new_cm = isset( $body['product_category_method'] ) ? sanitize_text_field( $body['product_category_method'] ) : null;
 			foreach ( $old['conditions'] as $oc ) {
 				if ( 'product__category' === ( $oc['type'] ?? '' ) ) {
@@ -933,12 +933,17 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 
 		foreach ( ( $rule['conditions'] ?? array() ) as $c ) {
 			$t = $c['type'] ?? '';
-			if ( 'product__product' === $t ) {
+			// The first product / category list is the top-level one; any more come back as conditions.
+			if ( 'product__product' === $t && ! $pids ) {
 				$pids    = array_map( 'intval', $c['products'] ?? array() );
 				$pmethod = $c['method_option'] ?? 'in_list';
-			} elseif ( 'product__category' === $t ) {
+			} elseif ( 'product__product' === $t ) {
+				$conds[] = array( 'type' => $t, 'method_option' => $c['method_option'] ?? 'in_list', 'products' => array_map( 'intval', $c['products'] ?? array() ) );
+			} elseif ( 'product__category' === $t && ! $cids ) {
 				$cids    = array_map( 'intval', $c['product_categories'] ?? array() );
 				$cmethod = $c['method_option'] ?? 'in_list';
+			} elseif ( 'product__category' === $t ) {
+				$conds[] = array( 'type' => $t, 'method_option' => $c['method_option'] ?? 'in_list', 'product_categories' => array_map( 'intval', $c['product_categories'] ?? array() ) );
 			} elseif ( 'cart__quantity' === $t ) {
 				$conds[] = array(
 					'type'          => $t,
@@ -949,7 +954,7 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 				$conds[] = array(
 					'type'          => $t,
 					'method_option' => $c['method_option'] ?? '',
-					'coupons'       => $c['coupons'] ?? array(),
+					'coupons'       => self::coupon_codes( $c['coupons'] ?? array() ),
 				);
 			} elseif ( 'cart__subtotal' === $t ) {
 				$conds[] = array( 'type' => $t, 'method_option' => $c['method_option'] ?? '', 'value' => isset( $c['decimal'] ) ? (float) $c['decimal'] : 0 );
@@ -1045,7 +1050,7 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 			return array(
 				'type'          => $t,
 				'method_option' => $c['method_option'] ?? '',
-				'coupons'       => $c['coupons'] ?? array(),
+				'coupons'       => self::coupon_codes( $c['coupons'] ?? array() ),
 			);
 		} elseif ( 'cart__subtotal' === $t ) {
 			return array( 'type' => $t, 'method_option' => $c['method_option'] ?? '', 'value' => isset( $c['decimal'] ) ? (float) $c['decimal'] : 0 );
@@ -1191,6 +1196,14 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 					$label . ': coupons must be a non-empty array.',
 					array( 'status' => 400 ) );
 			}
+			foreach ( (array) ( $c['coupons'] ?? array() ) as $code ) {
+				$known = is_numeric( $code ) ? get_post_type( (int) $code ) === 'shop_coupon' : wc_get_coupon_id_by_code( (string) $code );
+				if ( ! $known ) {
+					return new WP_Error( 'invalid_condition_coupons',
+						sprintf( '%s: there is no coupon with the code "%s".', $label, sanitize_text_field( (string) $code ) ),
+						array( 'status' => 400 ) );
+				}
+			}
 		}
 
 		if ( 'product__attributes' === $c['type'] ) {
@@ -1274,6 +1287,18 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 		return true;
 	}
 
+	/** Stored coupon IDs as the codes people type (unknown IDs are left out). */
+	private static function coupon_codes( $ids ) {
+		$codes = array();
+		foreach ( (array) $ids as $id ) {
+			$code = get_the_title( (int) $id );
+			if ( $code ) {
+				$codes[] = wc_strtolower( $code );
+			}
+		}
+		return $codes;
+	}
+
 	private function build_cart_condition( $c ) {
 		if ( 'cart__item_count' === ( $c['type'] ?? '' ) ) {
 			$c['type'] = 'cart__count';
@@ -1302,7 +1327,13 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 		}
 
 		if ( 'cart__coupons' === $c['type'] ) {
-			$cond['coupons'] = isset( $c['coupons'] ) ? array_map( 'strval', $c['coupons'] ) : array();
+			$cond['coupons'] = array();
+			foreach ( ( isset( $c['coupons'] ) ? (array) $c['coupons'] : array() ) as $code ) {
+				$id = is_numeric( $code ) && get_post_type( (int) $code ) === 'shop_coupon' ? (int) $code : wc_get_coupon_id_by_code( (string) $code );
+				if ( $id ) {
+					$cond['coupons'][] = (string) $id;
+				}
+			}
 		}
 
 		if ( 'product__attributes' === $c['type'] ) {

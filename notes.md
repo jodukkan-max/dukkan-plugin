@@ -1,10 +1,17 @@
 # Dukkan Plugin — Work Log & Structure
 
-> Last updated: v1.0.81 — December 1, 2026 — offer schedules, cart conditions, whole-order discounts, on/off
+> Last updated: v1.0.82 — December 1, 2026 — product offer fixes (edit targets, coupons, several product rules)
 
 ---
 
 ## Recent Changes
+
+### v1.0.82 — Product offer fixes — `api/class-dukkan-plugin-dynamic-pricing-api.php`
+
+- **Edit can replace targets:** PUT /rules/{uid} with `replace_targets: true` drops the old product and category lists that weren't sent, so switching an offer from products to a category no longer keeps the old products. Without the flag, behaviour is unchanged (older apps).
+- **Coupon conditions work:** the pricing plugin compares coupon IDs, but the app sends codes. Codes are now turned into IDs on save and back into codes in responses; an unknown code is refused with a clear 400.
+- **Several product rules read back correctly:** the first product / category list is returned top-level, any more come back in `conditions` (before, only the last one came back, so editing dropped the others).
+- Tested on templates-dukkan.com (create with two product rules, cart conditions and schedule; bad and real coupon; switch to category with fixed price; 150% refused; delete).
 
 ### v1.0.81 — Offer schedules and cart conditions — `api/class-dukkan-plugin-dynamic-pricing-api.php`
 
