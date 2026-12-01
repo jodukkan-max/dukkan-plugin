@@ -67,7 +67,10 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 	private static $LIST_METHODS = array( 'in_list', 'not_in_list' );
 
 	// --- Condition type keys accepted by the API in the conditions array ---
-	private static $CONDITION_TYPES = array( 'cart__quantity', 'cart__coupons', 'product__attributes', 'product__tags', 'product__variation', 'product__product', 'product__category' );
+	private static $CONDITION_TYPES = array( 'cart__quantity', 'cart__subtotal', 'cart__count', 'cart__coupons', 'time__date', 'time__weekdays', 'product__attributes', 'product__tags', 'product__variation', 'product__product', 'product__category' );
+
+	// --- Date operators (time__date) and list operators (time__weekdays) ---
+	private static $DATE_METHODS = array( 'from', 'to', 'specific_date' );
 
 	// --- Method options for list_advanced conditions (attributes, tags) ---
 	private static $LIST_ADVANCED_METHODS = array(
@@ -182,6 +185,20 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 	// & Discounts) plugin is installed and active.
 	// =====================================================================
 
+	/** Percentage discounts above 100% would make prices negative: refuse them. @since 1.0.81 */
+	private function check_percentages( $body ) {
+		$pairs = array( array( $body['pricing_method'] ?? '', $body['pricing_value'] ?? null ), array( $body['bogo_pricing_method'] ?? '', $body['bogo_pricing_value'] ?? null ) );
+		foreach ( (array) ( $body['quantity_ranges'] ?? array() ) as $qr ) {
+			if ( is_array( $qr ) ) { $pairs[] = array( $qr['pricing_method'] ?? '', $qr['pricing_value'] ?? null ); }
+		}
+		foreach ( $pairs as $p ) {
+			if ( false !== strpos( (string) $p[0], 'percentage' ) && is_numeric( $p[1] ) && (float) $p[1] > 100 && 0 === strpos( (string) $p[0], 'discount' ) ) {
+				return new WP_Error( 'invalid_percentage', 'A percentage discount can be at most 100%.', array( 'status' => 400 ) );
+			}
+		}
+		return null;
+	}
+
 	public function get_status( $request ) {
 		$active = class_exists( 'RP_WCDPD_Settings' );
 		return new WP_REST_Response(
@@ -197,9 +214,16 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 	// =====================================================================
 
 	public function get_rules( $request ) {
-		$all  = $this->load_rules( $request->get_param( 'method' ) );
-		$data = array_map( array( $this, 'to_response' ), $all );
-		return new WP_REST_Response( $data, 200 );
+		$context = (string) $request->get_param( 'context' );
+		$data    = array();
+		if ( 'cart_discounts' !== $context ) {
+			$data = array_map( array( $this, 'to_response' ), $this->load_rules( $request->get_param( 'method' ) ) );
+		}
+		// ?context=cart_discounts (only cart) or ?context=all (both). Default: product offers only (older apps).
+		if ( in_array( $context, array( 'cart_discounts', 'all' ), true ) ) {
+			$data = array_merge( $data, array_map( array( $this, 'cart_to_response' ), $this->load_all_rules( 'cart_discounts' ) ) );
+		}
+		return new WP_REST_Response( array_values( $data ), 200 );
 	}
 
 	// =====================================================================
@@ -211,6 +235,10 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 		$rule = $this->find_rule( $uid );
 
 		if ( ! $rule ) {
+			$cart = $this->find_rule( $uid, 'cart_discounts' );
+			if ( $cart ) {
+				return new WP_REST_Response( $this->cart_to_response( $cart ), 200 );
+			}
 			return new WP_Error( 'rule_not_found', 'Rule not found.', array( 'status' => 404 ) );
 		}
 
@@ -223,6 +251,11 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 
 	public function create_rule( $request ) {
 		$body = $request->get_json_params() ?: $request->get_body_params();
+		if ( 'cart_discounts' === ( $body['context'] ?? '' ) ) {
+			return $this->create_cart_discount( $body );
+		}
+		$err = $this->check_percentages( $body );
+		if ( $err ) return $err;
 
 		$rule_method       = sanitize_text_field( $body['method'] ?? 'simple' );
 		$product_uids      = $body['product_uids'] ?? null;
@@ -291,6 +324,9 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 			'method'      => $rule_method,
 			'conditions'  => array(),
 		);
+		if ( isset( $body['enabled'] ) && ! $body['enabled'] ) {
+			$this->set_enabled( $rule, false );
+		}
 
 		// --- Method-specific fields ---
 		if ( 'simple' === $rule_method ) {
@@ -440,11 +476,20 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 	public function update_rule( $request ) {
 		$uid = $request->get_param( 'uid' );
 		$old = $this->find_rule( $uid );
+		$body = $request->get_json_params() ?: $request->get_body_params();
 		if ( ! $old ) {
+			$cart = $this->find_rule( $uid, 'cart_discounts' );
+			if ( $cart ) {
+				return $this->update_cart_discount( $cart, (array) $body );
+			}
 			return new WP_Error( 'rule_not_found', 'Rule not found.', array( 'status' => 404 ) );
 		}
+		$err = $this->check_percentages( (array) $body );
+		if ( $err ) return $err;
+		if ( isset( $body['enabled'] ) ) {
+			$this->set_enabled( $old, (bool) $body['enabled'] );
+		}
 
-		$body        = $request->get_json_params() ?: $request->get_body_params();
 		$is_simple   = ( $old['method'] ?? 'simple' ) === 'simple';
 
 		if ( empty( $body ) ) {
@@ -659,6 +704,13 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 				if ( is_wp_error( $err ) ) return $err;
 				$new_conditions[] = $this->build_cart_condition( $c );
 			}
+			// Conditions the app can't show (set in wp-admin, e.g. customer role)
+			// are kept, so saving from the app never removes them.
+			foreach ( $old['conditions'] as $oc ) {
+				if ( ! in_array( $oc['type'] ?? '', self::$CONDITION_TYPES, true ) ) {
+					$new_conditions[] = $oc;
+				}
+			}
 		} else {
 			foreach ( $old['conditions'] as $oc ) {
 				$t = $oc['type'] ?? '';
@@ -690,6 +742,14 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 		}
 
 		if ( null === $index ) {
+			$cart = $this->load_all_rules( 'cart_discounts' );
+			foreach ( $cart as $i => $r ) {
+				if ( ( $r['uid'] ?? '' ) === $uid ) {
+					unset( $cart[ $i ] );
+					$this->save_all_rules( $cart, 'cart_discounts' );
+					return new WP_REST_Response( array( 'deleted' => true, 'uid' => $uid ), 200 );
+				}
+			}
 			return new WP_Error( 'rule_not_found', 'Rule not found.', array( 'status' => 404 ) );
 		}
 
@@ -697,6 +757,135 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 		$this->save_all_rules( array_values( $all ) );
 
 		return new WP_REST_Response( array( 'deleted' => true, 'uid' => $uid ), 200 );
+	}
+
+	// =====================================================================
+	// CART DISCOUNTS (context = cart_discounts) @since 1.0.81
+	// A discount on the whole order, e.g. "10% off orders over 50".
+	// =====================================================================
+
+	private static $CART_PRICING_METHODS = array( 'discount__percentage', 'discount__amount' );
+	private static $CART_CONDITION_TYPES = array( 'cart__quantity', 'cart__subtotal', 'cart__count', 'cart__coupons', 'time__date', 'time__weekdays' );
+
+	/** Checks and builds cart-discount conditions; returns array or WP_Error. */
+	private function cart_conditions_from( $list ) {
+		if ( ! is_array( $list ) ) {
+			return new WP_Error( 'invalid_conditions', 'conditions must be an array.', array( 'status' => 400 ) );
+		}
+		$out = array();
+		foreach ( $list as $i => $c ) {
+			$type = ( $c['type'] ?? '' ) === 'cart__item_count' ? 'cart__count' : ( $c['type'] ?? '' );
+			if ( ! in_array( $type, self::$CART_CONDITION_TYPES, true ) ) {
+				return new WP_Error( 'invalid_condition_type', 'Condition #' . ( $i + 1 ) . ': cart discounts can use: ' . implode( ', ', self::$CART_CONDITION_TYPES ), array( 'status' => 400 ) );
+			}
+			$err = $this->validate_cart_condition( $c, $i );
+			if ( is_wp_error( $err ) ) return $err;
+			$out[] = $this->build_cart_condition( $c );
+		}
+		return $out;
+	}
+
+	private function check_cart_pricing( $pm, $pv ) {
+		if ( ! in_array( $pm, self::$CART_PRICING_METHODS, true ) ) {
+			return new WP_Error( 'invalid_pricing_method', 'pricing_method must be one of: ' . implode( ', ', self::$CART_PRICING_METHODS ), array( 'status' => 400 ) );
+		}
+		if ( ! is_numeric( $pv ) || $pv <= 0 ) {
+			return new WP_Error( 'invalid_pricing_value', 'pricing_value must be more than 0.', array( 'status' => 400 ) );
+		}
+		if ( 'discount__percentage' === $pm && $pv > 100 ) {
+			return new WP_Error( 'invalid_percentage', 'A percentage discount can be at most 100%.', array( 'status' => 400 ) );
+		}
+		return null;
+	}
+
+	private function create_cart_discount( $body ) {
+		$title = sanitize_text_field( (string) ( $body['title'] ?? '' ) );
+		if ( '' === $title ) {
+			return new WP_Error( 'missing_title', 'title is required: customers see it at checkout, e.g. "10% off orders over 50".', array( 'status' => 400 ) );
+		}
+		$pm  = sanitize_text_field( (string) ( $body['pricing_method'] ?? '' ) );
+		$pv  = $body['pricing_value'] ?? null;
+		$err = $this->check_cart_pricing( $pm, $pv );
+		if ( $err ) return $err;
+		$conds = $this->cart_conditions_from( $body['conditions'] ?? array() );
+		if ( is_wp_error( $conds ) ) return $conds;
+
+		$rule = array(
+			'uid'            => 'rp_wcdpd_' . md5( uniqid( 'rule', true ) ),
+			'exclusivity'    => 'all',
+			'title'          => $title,
+			'note'           => sanitize_textarea_field( (string) ( $body['note'] ?? '' ) ),
+			'public_note'    => sanitize_textarea_field( (string) ( $body['public_note'] ?? '' ) ),
+			'method'         => 'simple',
+			'pricing_method' => $pm,
+			'pricing_value'  => (float) $pv,
+			'conditions'     => $conds,
+		);
+		if ( isset( $body['enabled'] ) && ! $body['enabled'] ) {
+			$this->set_enabled( $rule, false );
+		}
+		$this->append_rule( $rule, 'cart_discounts' );
+		return new WP_REST_Response( $this->cart_to_response( $rule ), 201 );
+	}
+
+	private function update_cart_discount( $old, $body ) {
+		if ( empty( $body ) ) {
+			return new WP_Error( 'empty_body', 'Request body is required.', array( 'status' => 400 ) );
+		}
+		if ( isset( $body['title'] ) ) {
+			$t = sanitize_text_field( (string) $body['title'] );
+			if ( '' === $t ) {
+				return new WP_Error( 'missing_title', 'title cannot be empty.', array( 'status' => 400 ) );
+			}
+			$old['title'] = $t;
+		}
+		foreach ( array( 'note', 'public_note' ) as $k ) {
+			if ( isset( $body[ $k ] ) ) { $old[ $k ] = sanitize_textarea_field( (string) $body[ $k ] ); }
+		}
+		if ( isset( $body['pricing_method'] ) || isset( $body['pricing_value'] ) ) {
+			$pm  = sanitize_text_field( (string) ( $body['pricing_method'] ?? $old['pricing_method'] ?? '' ) );
+			$pv  = $body['pricing_value'] ?? ( $old['pricing_value'] ?? null );
+			$err = $this->check_cart_pricing( $pm, $pv );
+			if ( $err ) return $err;
+			$old['pricing_method'] = $pm;
+			$old['pricing_value']  = (float) $pv;
+		}
+		if ( isset( $body['conditions'] ) ) {
+			$conds = $this->cart_conditions_from( $body['conditions'] );
+			if ( is_wp_error( $conds ) ) return $conds;
+			// Keep conditions set in wp-admin that the app can't show.
+			foreach ( (array) ( $old['conditions'] ?? array() ) as $oc ) {
+				if ( ! in_array( $oc['type'] ?? '', self::$CART_CONDITION_TYPES, true ) ) {
+					$conds[] = $oc;
+				}
+			}
+			$old['conditions'] = $conds;
+		}
+		if ( isset( $body['enabled'] ) ) {
+			$this->set_enabled( $old, (bool) $body['enabled'] );
+		}
+		$this->replace_rule( $old['uid'], $old, 'cart_discounts' );
+		return new WP_REST_Response( $this->cart_to_response( $old ), 200 );
+	}
+
+	private function cart_to_response( $rule ) {
+		$conds = array();
+		foreach ( (array) ( $rule['conditions'] ?? array() ) as $c ) {
+			$r = $this->condition_to_response( $c );
+			if ( $r ) { $conds[] = $r; }
+		}
+		return array(
+			'uid'            => $rule['uid'] ?? '',
+			'context'        => 'cart_discounts',
+			'enabled'        => 'disabled' !== ( $rule['exclusivity'] ?? 'all' ),
+			'method'         => 'cart_discount',
+			'title'          => $rule['title'] ?? '',
+			'note'           => $rule['note'] ?? '',
+			'public_note'    => $rule['public_note'] ?? '',
+			'pricing_method' => $rule['pricing_method'] ?? '',
+			'pricing_value'  => isset( $rule['pricing_value'] ) ? (float) $rule['pricing_value'] : 0,
+			'conditions'     => $conds,
+		);
 	}
 
 	// =====================================================================
@@ -762,6 +951,14 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 					'method_option' => $c['method_option'] ?? '',
 					'coupons'       => $c['coupons'] ?? array(),
 				);
+			} elseif ( 'cart__subtotal' === $t ) {
+				$conds[] = array( 'type' => $t, 'method_option' => $c['method_option'] ?? '', 'value' => isset( $c['decimal'] ) ? (float) $c['decimal'] : 0 );
+			} elseif ( 'cart__count' === $t ) {
+				$conds[] = array( 'type' => $t, 'method_option' => $c['method_option'] ?? '', 'value' => isset( $c['number'] ) ? (int) $c['number'] : 0 );
+			} elseif ( 'time__date' === $t ) {
+				$conds[] = array( 'type' => $t, 'method_option' => $c['method_option'] ?? '', 'date' => (string) ( $c['date'] ?? '' ) );
+			} elseif ( 'time__weekdays' === $t ) {
+				$conds[] = array( 'type' => $t, 'method_option' => $c['method_option'] ?? '', 'weekdays' => array_map( 'strval', (array) ( $c['weekdays'] ?? array() ) ) );
 			} elseif ( 'product__attributes' === $t ) {
 				$conds[] = array(
 					'type'               => $t,
@@ -786,6 +983,8 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 		$method = $rule['method'] ?? 'simple';
 		$resp   = array(
 			'uid'                     => $rule['uid'],
+			'context'                 => 'product_pricing',
+			'enabled'                 => 'disabled' !== ( $rule['exclusivity'] ?? 'all' ),
 			'method'                  => $method,
 			'note'                    => $rule['note'] ?? '',
 			'public_note'             => $rule['public_note'] ?? '',
@@ -848,6 +1047,14 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 				'method_option' => $c['method_option'] ?? '',
 				'coupons'       => $c['coupons'] ?? array(),
 			);
+		} elseif ( 'cart__subtotal' === $t ) {
+			return array( 'type' => $t, 'method_option' => $c['method_option'] ?? '', 'value' => isset( $c['decimal'] ) ? (float) $c['decimal'] : 0 );
+		} elseif ( 'cart__count' === $t ) {
+			return array( 'type' => $t, 'method_option' => $c['method_option'] ?? '', 'value' => isset( $c['number'] ) ? (int) $c['number'] : 0 );
+		} elseif ( 'time__date' === $t ) {
+			return array( 'type' => $t, 'method_option' => $c['method_option'] ?? '', 'date' => (string) ( $c['date'] ?? '' ) );
+		} elseif ( 'time__weekdays' === $t ) {
+			return array( 'type' => $t, 'method_option' => $c['method_option'] ?? '', 'weekdays' => array_map( 'strval', (array) ( $c['weekdays'] ?? array() ) ) );
 		} elseif ( 'product__attributes' === $t ) {
 			return array(
 				'type'               => $t,
@@ -921,6 +1128,36 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 
 	private function validate_cart_condition( $c, $i ) {
 		$label = 'Condition #' . ( $i + 1 );
+		if ( isset( $c['type'] ) && 'cart__item_count' === $c['type'] ) {
+			$c['type'] = 'cart__count'; // the app's older name
+		}
+		if ( isset( $c['type'] ) && in_array( $c['type'], array( 'cart__subtotal', 'cart__count' ), true ) ) {
+			if ( ! isset( $c['method_option'] ) || ! in_array( $c['method_option'], self::$NUMERIC_METHODS, true ) ) {
+				return new WP_Error( 'invalid_condition_method', $label . ': method_option must be one of: ' . implode( ', ', self::$NUMERIC_METHODS ), array( 'status' => 400 ) );
+			}
+			if ( ! isset( $c['value'] ) || ! is_numeric( $c['value'] ) || $c['value'] < 0 ) {
+				return new WP_Error( 'invalid_condition_value', $label . ': value must be a positive number.', array( 'status' => 400 ) );
+			}
+		}
+		if ( isset( $c['type'] ) && 'time__date' === $c['type'] ) {
+			if ( ! isset( $c['method_option'] ) || ! in_array( $c['method_option'], self::$DATE_METHODS, true ) ) {
+				return new WP_Error( 'invalid_condition_method', $label . ': method_option must be one of: ' . implode( ', ', self::$DATE_METHODS ), array( 'status' => 400 ) );
+			}
+			$d = isset( $c['date'] ) ? (string) $c['date'] : '';
+			$dt = DateTime::createFromFormat( '!Y-m-d', $d );
+			if ( ! $dt || $dt->format( 'Y-m-d' ) !== $d ) {
+				return new WP_Error( 'invalid_condition_date', $label . ': date must look like 2026-12-25.', array( 'status' => 400 ) );
+			}
+		}
+		if ( isset( $c['type'] ) && 'time__weekdays' === $c['type'] ) {
+			if ( ! isset( $c['method_option'] ) || ! in_array( $c['method_option'], self::$LIST_METHODS, true ) ) {
+				return new WP_Error( 'invalid_condition_method', $label . ': method_option must be one of: ' . implode( ', ', self::$LIST_METHODS ), array( 'status' => 400 ) );
+			}
+			$w = isset( $c['weekdays'] ) && is_array( $c['weekdays'] ) ? $c['weekdays'] : array();
+			if ( ! $w || array_diff( array_map( 'strval', $w ), array( '0', '1', '2', '3', '4', '5', '6' ) ) ) {
+				return new WP_Error( 'invalid_condition_weekdays', $label . ': weekdays must be a non-empty list of 0 (Sunday) to 6 (Saturday).', array( 'status' => 400 ) );
+			}
+		}
 
 		if ( ! isset( $c['type'] ) || ! in_array( $c['type'], self::$CONDITION_TYPES, true ) ) {
 			return new WP_Error( 'invalid_condition_type',
@@ -1038,11 +1275,27 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 	}
 
 	private function build_cart_condition( $c ) {
+		if ( 'cart__item_count' === ( $c['type'] ?? '' ) ) {
+			$c['type'] = 'cart__count';
+		}
 		$cond = array(
 			'uid'           => 'rp_wcdpd_' . md5( uniqid( 'cond', true ) ),
 			'type'          => $c['type'],
 			'method_option' => $c['method_option'],
 		);
+
+		if ( 'cart__subtotal' === $c['type'] ) {
+			$cond['decimal'] = (string) $c['value'];
+		}
+		if ( 'cart__count' === $c['type'] ) {
+			$cond['number'] = (string) (int) $c['value'];
+		}
+		if ( 'time__date' === $c['type'] ) {
+			$cond['date'] = (string) $c['date'];
+		}
+		if ( 'time__weekdays' === $c['type'] ) {
+			$cond['weekdays'] = array_values( array_unique( array_map( 'strval', $c['weekdays'] ) ) );
+		}
 
 		if ( 'cart__quantity' === $c['type'] ) {
 			$cond['decimal'] = (string) $c['value'];
@@ -1081,10 +1334,10 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 
 	private static $WCDPD_VERSION = '1';
 
-	private function load_all_rules() {
+	private function load_all_rules( $context = 'product_pricing' ) {
 		$settings = get_option( 'rp_wcdpd_settings', array() );
-		return is_array( $settings[ self::$WCDPD_VERSION ]['product_pricing'] ?? null )
-			? $settings[ self::$WCDPD_VERSION ]['product_pricing']
+		return is_array( $settings[ self::$WCDPD_VERSION ][ $context ] ?? null )
+			? $settings[ self::$WCDPD_VERSION ][ $context ]
 			: array();
 	}
 
@@ -1101,40 +1354,65 @@ class Dukkan_Plugin_Dynamic_Pricing_API {
 		return $all;
 	}
 
-	private function save_all_rules( $rules ) {
+	private function save_all_rules( $rules, $context = 'product_pricing' ) {
 		$settings = get_option( 'rp_wcdpd_settings', array() );
 		if ( ! isset( $settings[ self::$WCDPD_VERSION ] ) ) {
 			$settings[ self::$WCDPD_VERSION ] = array();
 		}
-		$settings[ self::$WCDPD_VERSION ]['product_pricing'] = $rules;
+		$settings[ self::$WCDPD_VERSION ][ $context ] = array_values( $rules );
 		update_option( 'rp_wcdpd_settings', $settings );
 		wp_cache_delete( 'rp_wcdpd_settings', 'options' );
 		$this->bust_wcdpd_cache();
+		$this->refresh_storefront();
 	}
 
-	private function append_rule( $rule ) {
-		$all   = $this->load_all_rules();
+	/**
+	 * Prices are in cached product and shop pages: refresh them after any
+	 * change, so customers see the new offer (or stop seeing a removed one).
+	 * @since 1.0.81
+	 */
+	private function refresh_storefront() {
+		if ( function_exists( 'dukkan_auto_purge_full_site' ) ) {
+			dukkan_auto_purge_full_site();
+		}
+	}
+
+	private function append_rule( $rule, $context = 'product_pricing' ) {
+		$all   = $this->load_all_rules( $context );
 		$all[] = $rule;
-		$this->save_all_rules( $all );
+		$this->save_all_rules( $all, $context );
 	}
 
-	private function replace_rule( $uid, $new_rule ) {
-		$all = $this->load_all_rules();
+	private function replace_rule( $uid, $new_rule, $context = 'product_pricing' ) {
+		$all = $this->load_all_rules( $context );
 		foreach ( $all as $i => $r ) {
 			if ( ( $r['uid'] ?? '' ) === $uid ) {
 				$all[ $i ] = $new_rule; break;
 			}
 		}
-		$this->save_all_rules( $all );
+		$this->save_all_rules( $all, $context );
 	}
 
-	private function find_rule( $uid ) {
-		foreach ( $this->load_all_rules() as $r ) {
+	private function find_rule( $uid, $context = 'product_pricing' ) {
+		foreach ( $this->load_all_rules( $context ) as $r ) {
 			if ( ( $r['uid'] ?? '' ) === $uid ) {
 				return $r;
 			}
 		}
 		return null;
+	}
+
+	/** On/off for any rule: the pricing plugin turns a rule off with exclusivity "disabled". */
+	private function set_enabled( &$rule, $enabled ) {
+		$cur = $rule['exclusivity'] ?? 'all';
+		if ( ! $enabled && 'disabled' !== $cur ) {
+			$rule['dukkan_exclusivity'] = $cur; // restored when turned back on
+			$rule['exclusivity']        = 'disabled';
+		} elseif ( $enabled && 'disabled' === $cur ) {
+			$prev = $rule['dukkan_exclusivity'] ?? 'all';
+			$rule['exclusivity'] = in_array( $prev, array( 'all', 'this', 'other' ), true ) ? $prev : 'all';
+			unset( $rule['dukkan_exclusivity'] );
+		}
 	}
 
 	/**

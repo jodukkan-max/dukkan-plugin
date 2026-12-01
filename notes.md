@@ -1,10 +1,21 @@
 # Dukkan Plugin — Work Log & Structure
 
-> Last updated: v1.0.80 — December 1, 2026 — offer routes require the store keys
+> Last updated: v1.0.81 — December 1, 2026 — offer schedules, cart conditions, whole-order discounts, on/off
 
 ---
 
 ## Recent Changes
+
+### v1.0.81 — Offer schedules and cart conditions — `api/class-dukkan-plugin-dynamic-pricing-api.php`
+
+- **Fixed:** the app's "Cart subtotal" and "Cart item count" conditions were always refused (`type must be one of …`). The API now accepts `cart__subtotal` (stored as `decimal`) and `cart__count` (stored as `number`; the app's old name `cart__item_count` is accepted too), with the numeric operators at_least / more_than / not_more_than / less_than.
+- **Schedules:** new condition types `time__date` (`method_option` from / to / specific_date, `date` as YYYY-MM-DD) and `time__weekdays` (`in_list` / `not_in_list`, `weekdays` "0" = Sunday … "6" = Saturday), in the store's time zone — the pricing plugin's own date and weekday conditions. Invalid dates or weekdays: 400.
+- **Data loss fixed:** when the app sends `conditions` on update, conditions of types the API doesn't handle (set in wp-admin, e.g. customer role) are now kept instead of deleted.
+- Tested on templates-dukkan.com (create, read back, update with a wp-admin-only condition present, delete; bad date / weekday refused).
+- **Whole-order (cart) discounts:** `context: "cart_discounts"` on POST /rules creates one (`title` customers see at checkout, `pricing_method` discount__percentage | discount__amount, `pricing_value`, `conditions` limited to cart__quantity / cart__subtotal / cart__count / cart__coupons / time__date / time__weekdays). GET /rules?context=all returns product offers and cart discounts (each has `context`); the default stays product offers only, for older apps. GET/PUT/DELETE /rules/{uid} find either kind. Tested with a real Store API cart: 10% off applied.
+- **Name and on/off for every offer:** `note` is the offer's name; `enabled` true/false turns it on or off without deleting (the plugin's exclusivity "disabled"; the previous exclusivity is restored when turned back on). Responses include `enabled`.
+- **Storefront refresh:** every save calls `dukkan_auto_purge_full_site()`, so cached product and shop pages show the new prices.
+- **Percentages capped at 100%** for discounts (product offers, Buy X Get Y, bulk ranges, cart discounts).
 
 ### v1.0.80 — Offer routes locked — `api/class-dukkan-plugin-dynamic-pricing-api.php`
 
