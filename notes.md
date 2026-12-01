@@ -1,10 +1,17 @@
 # Dukkan Plugin — Work Log & Structure
 
-> Last updated: v1.0.77 — November 30, 2026 — set the site logo from the app (`POST /site-logo`)
+> Last updated: v1.0.78 — December 1, 2026 — WhatsApp Number tab and home page WhatsApp button
 
 ---
 
 ## Recent Changes
+
+### v1.0.78 — WhatsApp Number tab — `admin/class-dukkan-plugin-whatsapp-button.php`
+
+- New **Dukkan > WhatsApp Number** tab: an on/off switch and the number (with country code). Saved in the option `dukkan_whatsapp_button` (`enabled`, `number` stored as `+` and digits; 8 to 15 digits, otherwise an error notice and nothing saved).
+- When the switch is on and a number is saved, a round green WhatsApp button shows at the bottom corner of the **home page only** (bottom right) and opens `https://wa.me/<digits>`. Saving refreshes cached pages through `dukkan_auto_purge_full_site()`.
+- Separate from the WhatsApp chatbot webhook (`includes/class-dukkan-plugin-whatsapp.php`).
+- First set up on dakkaakadima.com (hot-patched before the release).
 
 ### v1.0.77 — Site logo from the app — `api/class-dukkan-plugin-elementor-api.php`
 
