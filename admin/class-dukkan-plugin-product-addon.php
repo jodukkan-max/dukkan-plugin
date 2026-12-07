@@ -141,6 +141,10 @@ class Dukkan_Plugin_Product_Addon {
 		 * class.
 		 */
 
+		// The image options' upload button opens the WordPress media library
+		// (wp.media), which is only available once it is enqueued here.
+		wp_enqueue_media();
+
 		$addon_js_version = filemtime( plugin_dir_path( __FILE__ ) . 'js/dp-product-addon.js' );
 		wp_enqueue_script( $this->plugin_name . '-product-addon', plugin_dir_url( __FILE__ ) . 'js/dp-product-addon.js', array( 'jquery', 'jquery-ui-sortable', 'selectWoo', $this->plugin_name ), $addon_js_version, false );
 
