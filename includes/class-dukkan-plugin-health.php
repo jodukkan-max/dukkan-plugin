@@ -59,14 +59,45 @@ class Dukkan_Plugin_Health {
 	/**
 	 * Paths that must be writable for the plugin to update itself.
 	 *
+	 * A shared install is left out: its folder is a link to a read-only copy
+	 * that all stores use, updated for every store from the server, so it is
+	 * meant to be read-only and is not a problem to report.
+	 *
 	 * @since  1.0.67
+	 * @since  1.0.84 Skips the plugin folder of a shared install.
 	 * @return array  Map of label => absolute path.
 	 */
 	private function required_paths() {
-		return array(
-			'plugin'  => trailingslashit( WP_PLUGIN_DIR ) . self::SLUG,
+		$plugin = trailingslashit( WP_PLUGIN_DIR ) . self::SLUG;
+		$paths  = array(
+			'plugin'  => $plugin,
 			'plugins' => WP_PLUGIN_DIR,
 		);
+
+		if ( $this->is_shared_install( $plugin ) ) {
+			unset( $paths['plugin'] );
+		}
+
+		return $paths;
+	}
+
+	/**
+	 * Whether the plugin folder is a link into the server's shared plugin
+	 * copies (/var/www/_shared/plugins/<slug>/<version>/), which are owned by
+	 * root and read-only on purpose. Updates for those stores are installed
+	 * from the server, never by WordPress itself.
+	 *
+	 * @since  1.0.84
+	 * @param  string $plugin Plugin folder path.
+	 * @return bool
+	 */
+	private function is_shared_install( $plugin ) {
+		if ( ! is_link( $plugin ) ) {
+			return false;
+		}
+		$real = realpath( $plugin );
+
+		return false !== $real && false !== strpos( wp_normalize_path( $real ), '/_shared/plugins/' );
 	}
 
 	/**
