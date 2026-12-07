@@ -219,7 +219,7 @@ class Dukkan_Plugin_Product_Addon_API {
                 'required'          => false,
                 'type'              => 'string',
                 'sanitize_callback' => 'sanitize_text_field',
-                'description'       => __( '"all", "specific", "specific_products" or "specific_categories".', 'dukkan-plugin' ),
+                'description'       => __( '"all", "specific", "specific_products", "specific_categories" or "specific_tags".', 'dukkan-plugin' ),
             ),
             'status' => array(
                 'required'          => false,
@@ -304,6 +304,9 @@ class Dukkan_Plugin_Product_Addon_API {
         }
         if ( isset( $params['products'] ) ) {
             $clean['products'] = array_map( 'intval', (array) $params['products'] );
+        }
+        if ( isset( $params['tags'] ) ) {
+            $clean['tags'] = array_map( 'intval', (array) $params['tags'] );
         }
         if ( isset( $params['status'] ) ) {
             $clean['status'] = intval( $params['status'] ) ? 1 : 0;
@@ -549,6 +552,7 @@ class Dukkan_Plugin_Product_Addon_API {
             'applied_to'  => $input['applied_to'] ?? 'all',
             'categories'  => $input['categories'] ?? array(),
             'products'    => $input['products'] ?? array(),
+            'tags'        => $input['tags'] ?? array(),
             'status'      => $input['status'] ?? 1,
             'fields'      => array(),
         );

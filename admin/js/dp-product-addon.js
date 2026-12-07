@@ -170,6 +170,33 @@
 			} );
 		}
 
+		var tagsCache = null;
+
+		function loadTagsData( cb ) {
+			if ( tagsCache ) {
+				cb( tagsCache );
+				return;
+			}
+			$.post( wpldp_ajax.url, {
+				action: 'wpldp_get_tags',
+				nonce: wpldp_ajax.nonce
+			}, function ( res ) {
+				tagsCache = ( res && res.success && res.data ) ? res.data.map( function ( t ) {
+					return { id: String( t.id ), name: t.name, label: t.name };
+				} ) : [];
+				cb( tagsCache );
+			} );
+		}
+
+		function searchTags( $combo, q ) {
+			loadTagsData( function ( items ) {
+				var needle = ( q || '' ).toLowerCase();
+				comboRenderMenu( $combo, items.filter( function ( it ) {
+					return ! needle || ( it.name && it.name.toLowerCase().indexOf( needle ) !== -1 );
+				} ) );
+			} );
+		}
+
 		function searchCategories( $combo, q ) {
 			loadCategoriesData( function ( items ) {
 				var needle = ( q || '' ).toLowerCase();
@@ -182,12 +209,14 @@
 
 		function comboOpen( $combo ) {
 			var type = $combo.data( 'combo' );
-			if ( type !== 'products' && type !== 'categories' ) {
+			if ( type !== 'products' && type !== 'categories' && type !== 'ptags' ) {
 				return;
 			}
 			var q    = $combo.find( '.wpldp-combo-input' ).val() || '';
 			if ( type === 'categories' ) {
 				searchCategories( $combo, q );
+			} else if ( type === 'ptags' ) {
+				searchTags( $combo, q );
 			} else if ( q.length >= 2 ) {
 				searchProducts( $combo, q );
 			} else {
@@ -241,6 +270,7 @@
 			$('#wpldp-applied-to').val('all');
 			$('#wpldp-products-box').hide();
 			$('#wpldp-categories-box').hide();
+			$('#wpldp-tags-box').hide();
 			$('#wpldp-group-form .wpldp-search-column').hide();
 			$('#wpldp-group-form .wpldp-combo-tags').removeClass('is-visible');
 		}
@@ -257,6 +287,8 @@
 				editSubtype = 'products';
 			} else if(editApplied === 'specific_categories'){
 				editSubtype = 'categories';
+			} else if(editApplied === 'specific_tags'){
+				editSubtype = 'tags';
 			} else if(editApplied === 'specific'){
 				if(group.categories && group.categories.length && !(group.products && group.products.length)){
 					editSubtype = 'categories';
@@ -281,6 +313,7 @@
 								<option value="all" ${editSubtype==='all'?'selected':''}>All products</option>
 								<option value="specific_products" ${editSubtype==='products'?'selected':''}>Specific Products</option>
 								<option value="specific_categories" ${editSubtype==='categories'?'selected':''}>Specific Categories</option>
+								<option value="specific_tags" ${editSubtype==='tags'?'selected':''}>Specific Tags</option>
 							</select>
 						</div>
 
@@ -305,12 +338,23 @@
 									<div class="wpldp-combo-menu"></div>
 								</div>
 							</div>
+
+							<div id="wpldp-edit-tags-box" class="wpldp-target-box" style="${editSubtype==='tags'?'display:block;':'display:none;'}">
+								<div class="wpldp-combo" data-combo="ptags" data-name="product_addon[tags][]">
+									<div class="wpldp-combo-control">
+										<input type="text" class="wpldp-combo-input" placeholder="Search tags..." autocomplete="off">
+										<span class="dashicons dashicons-arrow-down-alt2 wpldp-combo-caret"></span>
+									</div>
+									<div class="wpldp-combo-menu"></div>
+								</div>
+							</div>
 						</div>
 					</div>
 
 					<!-- Selected labels (full width, under the fields) -->
 					<div class="wpldp-combo-tags${editSubtype==='products'?' is-visible':''}" data-tags-for="products"></div>
 					<div class="wpldp-combo-tags${editSubtype==='categories'?' is-visible':''}" data-tags-for="categories"></div>
+					<div class="wpldp-combo-tags${editSubtype==='tags'?' is-visible':''}" data-tags-for="ptags"></div>
 			`;
 
 			html += `</div></form>`;
@@ -369,6 +413,14 @@
 				} );
 			}
 
+			// Prefill selected product tags as labels.
+			var $tagCombo = $('#wpldp-group-form-edit .wpldp-combo[data-combo="ptags"]');
+			if ( group.tag_items && group.tag_items.length ) {
+				group.tag_items.forEach( function ( t ) {
+					comboAddTag( $tagCombo, t.id, t.name );
+				} );
+			}
+
 			if(has_fields){
 				$('.wpldp-fields-empty').hide();
 				for(let field_id in group.fields){
@@ -396,11 +448,14 @@
 			var $searchColumn = $('#wpldp-group-form .wpldp-search-column');
 			var $productTags = $('#wpldp-group-form .wpldp-combo-tags[data-tags-for="products"]');
 			var $categoryTags = $('#wpldp-group-form .wpldp-combo-tags[data-tags-for="categories"]');
+			var $ptagTags = $('#wpldp-group-form .wpldp-combo-tags[data-tags-for="ptags"]');
 
 			$('#wpldp-products-box').slideUp(150);
 			$('#wpldp-categories-box').slideUp(150);
+			$('#wpldp-tags-box').slideUp(150);
 			$productTags.removeClass('is-visible');
 			$categoryTags.removeClass('is-visible');
+			$ptagTags.removeClass('is-visible');
 
 			if(val === 'specific_products'){
 				$searchColumn.show();
@@ -410,6 +465,10 @@
 				$searchColumn.show();
 				$('#wpldp-categories-box').slideDown(150);
 				$categoryTags.addClass('is-visible');
+			} else if(val === 'specific_tags'){
+				$searchColumn.show();
+				$('#wpldp-tags-box').slideDown(150);
+				$ptagTags.addClass('is-visible');
 			} else {
 				$searchColumn.hide();
 			}
@@ -423,11 +482,14 @@
 			var $searchColumn = $form.find('.wpldp-field-row .wpldp-search-column');
 			var $productTags = $form.find('.wpldp-combo-tags[data-tags-for="products"]');
 			var $categoryTags = $form.find('.wpldp-combo-tags[data-tags-for="categories"]');
+			var $ptagTags = $form.find('.wpldp-combo-tags[data-tags-for="ptags"]');
 
 			$form.find('#wpldp-edit-products-box').slideUp(150);
 			$form.find('#wpldp-edit-categories-box').slideUp(150);
+			$form.find('#wpldp-edit-tags-box').slideUp(150);
 			$productTags.removeClass('is-visible');
 			$categoryTags.removeClass('is-visible');
+			$ptagTags.removeClass('is-visible');
 
 			if(val === 'specific_products'){
 				$searchColumn.show();
@@ -437,6 +499,10 @@
 				$searchColumn.show();
 				$form.find('#wpldp-edit-categories-box').slideDown(150);
 				$categoryTags.addClass('is-visible');
+			} else if(val === 'specific_tags'){
+				$searchColumn.show();
+				$form.find('#wpldp-edit-tags-box').slideDown(150);
+				$ptagTags.addClass('is-visible');
 			} else {
 				$searchColumn.hide();
 			}
@@ -454,7 +520,7 @@
 		$(document).on('keyup', '.wpldp-combo-input', function(){
 			var $combo = $( this ).closest( '.wpldp-combo' );
 			var type   = $combo.data( 'combo' );
-			if ( type !== 'products' && type !== 'categories' ) {
+			if ( type !== 'products' && type !== 'categories' && type !== 'ptags' ) {
 				return;
 			}
 			var q      = $( this ).val() || '';
@@ -463,6 +529,8 @@
 
 			if ( type === 'categories' ) {
 				searchCategories( $combo, q );
+			} else if ( type === 'ptags' ) {
+				searchTags( $combo, q );
 			} else {
 				$combo.data( 'timer', setTimeout( function () {
 					if ( q.length >= 2 ) {
@@ -480,7 +548,7 @@
 		$(document).on('click', '.wpldp-combo-option', function(){
 			var $combo = $( this ).closest( '.wpldp-combo' );
 			var type   = $combo.data( 'combo' );
-			if ( type !== 'products' && type !== 'categories' ) {
+			if ( type !== 'products' && type !== 'categories' && type !== 'ptags' ) {
 				return;
 			}
 			comboAddTag( $combo, $( this ).data( 'id' ), $( this ).data( 'label' ) );
@@ -492,7 +560,7 @@
 		$(document).on('click', '.wpldp-combo-tag-remove', function(){
 			var $tags = $( this ).closest( '.wpldp-combo-tags' );
 			var type  = $tags.data( 'tags-for' );
-			if ( type !== 'products' && type !== 'categories' ) {
+			if ( type !== 'products' && type !== 'categories' && type !== 'ptags' ) {
 				return;
 			}
 			var $combo = $tags.closest( 'form' ).find( '.wpldp-combo[data-combo="' + type + '"]' );
@@ -519,12 +587,19 @@
 			if(appliedTo === 'specific_products'){
 				formData.set('product_addon[applied_to]', 'specific');
 				formData.delete('product_addon[categories][]');
+				formData.delete('product_addon[tags][]');
 			} else if(appliedTo === 'specific_categories'){
 				formData.set('product_addon[applied_to]', 'specific');
 				formData.delete('product_addon[products][]');
+				formData.delete('product_addon[tags][]');
+			} else if(appliedTo === 'specific_tags'){
+				// Stored as is: matched by product tag on the store.
+				formData.delete('product_addon[products][]');
+				formData.delete('product_addon[categories][]');
 			} else {
 				formData.delete('product_addon[products][]');
 				formData.delete('product_addon[categories][]');
+				formData.delete('product_addon[tags][]');
 			}
 
 			// manually append action + nonce
@@ -813,12 +888,19 @@
 			if(appliedTo === 'specific_products'){
 				formData.set('product_addon[applied_to]', 'specific');
 				formData.delete('product_addon[categories][]');
+				formData.delete('product_addon[tags][]');
 			} else if(appliedTo === 'specific_categories'){
 				formData.set('product_addon[applied_to]', 'specific');
 				formData.delete('product_addon[products][]');
+				formData.delete('product_addon[tags][]');
+			} else if(appliedTo === 'specific_tags'){
+				// Stored as is: matched by product tag on the store.
+				formData.delete('product_addon[products][]');
+				formData.delete('product_addon[categories][]');
 			} else {
 				formData.delete('product_addon[products][]');
 				formData.delete('product_addon[categories][]');
+				formData.delete('product_addon[tags][]');
 			}
 
 			// manually append action + nonce

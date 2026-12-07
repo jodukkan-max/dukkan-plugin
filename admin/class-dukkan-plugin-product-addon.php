@@ -60,6 +60,7 @@ class Dukkan_Plugin_Product_Addon {
 		add_action('wp_ajax_nopriv_wpldp_get_categories', array($this, 'dukkan_wpldp_get_categories'));
 
 		add_action('wp_ajax_wpldp_search_products', array($this, 'dukkan_wpldp_search_products'));
+		add_action('wp_ajax_wpldp_get_tags', array($this, 'dukkan_wpldp_get_tags'));
 		add_action('wp_ajax_nopriv_wpldp_search_products', array($this, 'dukkan_wpldp_search_products'));
 
 		add_action('wp_ajax_wpldp_save_group', array($this, 'dukkan_wpldp_save_group'));
@@ -288,6 +289,7 @@ class Dukkan_Plugin_Product_Addon {
 
 		$categories = array_map('intval', $product_addon['categories'] ?? []);
 		$products = array_map('intval', $product_addon['products'] ?? []);
+		$tags = array_map('intval', $product_addon['tags'] ?? []);
 
 		if(empty($group_name)){
 			wp_send_json_error(['message' => 'Group name is required']);
@@ -302,6 +304,7 @@ class Dukkan_Plugin_Product_Addon {
 			'applied_to' => $applied_to,
 			'categories' => $categories,
 			'products' => $products,
+			'tags' => $tags,
 			'status' => 1
 		];
 
@@ -422,7 +425,36 @@ class Dukkan_Plugin_Product_Addon {
 			}
 		}
 
+		// Selected product tags with their names, for the labels in the edit panel.
+		$groups[$group_id]['tag_items'] = [];
+		foreach ( (array) ( $groups[$group_id]['tags'] ?? [] ) as $tag_id ) {
+			$term = get_term( (int) $tag_id, 'product_tag' );
+			if ( $term && ! is_wp_error( $term ) ) {
+				$groups[$group_id]['tag_items'][] = [ 'id' => $term->term_id, 'name' => $term->name ];
+			}
+		}
+
 		wp_send_json_success($groups[$group_id]);
+	}
+
+	/**
+	 * Product tags for the "Specific Tags" picker: [{id, name}].
+	 *
+	 * @since 1.0.84
+	 */
+	public function dukkan_wpldp_get_tags() {
+		check_ajax_referer('wpldp_nonce', 'nonce');
+		if ( ! current_user_can( 'manage_woocommerce' ) && ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( [ 'message' => 'Not allowed' ], 403 );
+		}
+		$terms = get_terms( [ 'taxonomy' => 'product_tag', 'hide_empty' => false ] );
+		$items = [];
+		if ( ! is_wp_error( $terms ) ) {
+			foreach ( $terms as $term ) {
+				$items[] = [ 'id' => $term->term_id, 'name' => $term->name ];
+			}
+		}
+		wp_send_json_success( $items );
 	}
 
 	public function dukkan_wpldp_update_group() {
@@ -448,6 +480,7 @@ class Dukkan_Plugin_Product_Addon {
 
 		$categories = array_map('intval', $product_addon['categories'] ?? []);
 		$products = array_map('intval', $product_addon['products'] ?? []);
+		$tags = array_map('intval', $product_addon['tags'] ?? []);
 
 		if(empty($group_name)){
 			wp_send_json_error(['message' => 'Group name is required']);
@@ -461,6 +494,7 @@ class Dukkan_Plugin_Product_Addon {
 			'applied_to' => $applied_to,
 			'categories' => $categories,
 			'products' => $products,
+			'tags' => $tags,
 		]);
 
 		update_option('wpldp_product_addon_groups', $groups);

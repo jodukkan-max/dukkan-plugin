@@ -62,6 +62,7 @@
                                 <option value="all"><?php esc_html_e('All products', 'dukkan-plugin'); ?></option>
                                 <option value="specific_products"><?php esc_html_e('Specific Products', 'dukkan-plugin'); ?></option>
                                 <option value="specific_categories"><?php esc_html_e('Specific Categories', 'dukkan-plugin'); ?></option>
+                                <option value="specific_tags"><?php esc_html_e('Specific Tags', 'dukkan-plugin'); ?></option>
                             </select>
                         </div>
                     </div>
@@ -89,12 +90,24 @@
                                 <div class="wpldp-combo-menu"></div>
                             </div>
                         </div>
+
+                        <!-- SELECT TAGS -->
+                        <div id="wpldp-tags-box" class="wpldp-target-box" style="display:none;">
+                            <div class="wpldp-combo" data-combo="ptags" data-name="product_addon[tags][]">
+                                <div class="wpldp-combo-control">
+                                    <input type="text" class="wpldp-combo-input" placeholder="<?php esc_attr_e('Search tags...', 'dukkan-plugin'); ?>" autocomplete="off">
+                                    <span class="dashicons dashicons-arrow-down-alt2 wpldp-combo-caret"></span>
+                                </div>
+                                <div class="wpldp-combo-menu"></div>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
                 <!-- Selected labels (full width, under the fields) -->
                 <div class="wpldp-combo-tags" data-tags-for="products"></div>
                 <div class="wpldp-combo-tags" data-tags-for="categories"></div>
+                <div class="wpldp-combo-tags" data-tags-for="ptags"></div>
 
                 <div class="wpldp-panel-footer">
                     <button type="button" class="button wpldp-cancel"><?php esc_html_e('Cancel', 'dukkan-plugin'); ?></button>

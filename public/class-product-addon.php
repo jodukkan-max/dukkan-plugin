@@ -176,6 +176,11 @@ class Dukkan_Product_Addon {
         // "specific_products" / "specific_categories".
         $products   = array_map( 'intval', (array) ( $group['products'] ?? array() ) );
         $categories = array_map( 'intval', (array) ( $group['categories'] ?? array() ) );
+        $tags       = array_map( 'intval', (array) ( $group['tags'] ?? array() ) );
+
+        if ( 'specific_tags' === $applied_to ) {
+            return $this->product_has_tags( $product_id, $tags );
+        }
 
         if ( 'specific_products' === $applied_to ) {
             return in_array( $product_id, $products, true );
@@ -202,6 +207,20 @@ class Dukkan_Product_Addon {
         }
 
         return false;
+    }
+
+    /**
+     * Whether a product (or, for a variation, its parent) has any of the given product tags.
+     *
+     * @since 1.0.84
+     */
+    private function product_has_tags( int $product_id, array $tag_ids ): bool {
+        if ( empty( $tag_ids ) ) {
+            return false;
+        }
+        $parent = wp_get_post_parent_id( $product_id );
+        $id     = ( $parent && 'product_variation' === get_post_type( $product_id ) ) ? $parent : $product_id;
+        return has_term( $tag_ids, 'product_tag', $id );
     }
 
     /**
