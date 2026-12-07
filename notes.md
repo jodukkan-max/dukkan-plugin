@@ -1,10 +1,17 @@
 # Dukkan Plugin — Work Log & Structure
 
-> Last updated: v1.0.83 — December 1, 2026 — low stock alerts endpoint for the app
+> Last updated: v1.0.84 — December 7, 2026 — add-ons by product tag, add-on image upload fix, shared-folder warning fix
 
 ---
 
 ## Recent Changes
+
+### v1.0.84 — Add-ons by tag, add-on images, shared-folder warning
+
+- **New:** Product add-ons "Applied to" → **Specific Tags** (dashboard create/edit with a tag picker, new admin-only AJAX `wpldp_get_tags`, `get_group` returns `tag_items`). Stored as `applied_to: specific_tags` + `tags` (product_tag ids); the store shows the group on products with any of the tags (variations use the parent's). REST `wc/v3/product-addons` accepts `tags` / `specific_tags` for the app.
+- **Fix:** add-on image options — the upload button did nothing because the Dukkan settings page never loaded the media library (`wp.media`); `wp_enqueue_media()` added.
+- **Fix:** the 1.0.67 permission check no longer reports the shared, root-owned read-only plugin folder (`/var/www/_shared/plugins/…`) as "automatic updates are blocked" on every store (its `chown` advice would have made shared code writable).
+- Tested on templates-dukkan.com with a temporary copy (tag group via REST: shown on a tagged product, not on an untagged one); health check compared on sensemakeupjo.com (1 warning → 0); `wp_enqueue_media()` loads `media-views`.
 
 ### v1.0.83 — Low stock alerts — `api/class-dukkan-plugin-stock-alerts.php`
 
