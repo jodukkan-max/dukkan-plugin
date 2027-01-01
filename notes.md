@@ -1,10 +1,16 @@
 # Dukkan Plugin — Work Log & Structure
 
-> Last updated: v1.0.84 — December 7, 2026 — add-ons by product tag, add-on image upload fix, shared-folder warning fix
+> Last updated: v1.0.85 — January 1, 2027 — SEO routes need store API keys
 
 ---
 
 ## Recent Changes
+
+### v1.0.85 — SEO routes locked — `api/class-dukkan-plugin-slim-seo-api.php`
+
+- **Security fix:** `dukkan-seo/v1/posts/{id}/title` and `/description` had `permission_callback => __return_true`, so anyone could change any store's Google titles and descriptions without signing in. They now need a signed-in user (store API keys via the existing `dukkan-*` WooCommerce auth) who can `edit_post` that post; otherwise 401/403.
+- **Fix:** the assistant and the Claude connector write with POST and read with GET, but the routes were PUT-only (`rest_no_route`). Now GET reads, and PUT/POST/PATCH write. New `GET dukkan-seo/v1/posts/{id}` returns title, description, noindex, canonical.
+- Data stays in post meta `slim_seo` (same shape); still loads only while Slim SEO is active.
 
 ### v1.0.84 — Add-ons by tag, add-on images, shared-folder warning
 

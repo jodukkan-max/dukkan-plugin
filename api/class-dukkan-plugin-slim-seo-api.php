@@ -57,17 +57,99 @@ class Dukkan_Plugin_Slim_SEO_API {
 	 */
 	public function register_routes() {
 
+		$id_arg = array(
+			'id' => array(
+				'validate_callback' => function ( $value ) {
+					return is_numeric( $value ) && (int) $value > 0;
+				},
+			),
+		);
+
+		// Read everything Dukkan/Slim SEO stores for one post (since 1.0.85).
+		register_rest_route( 'dukkan-seo/v1', '/posts/(?P<id>\d+)', array(
+			'methods'             => 'GET',
+			'callback'            => array( $this, 'get_post_seo' ),
+			'permission_callback' => array( $this, 'can_edit_post' ),
+			'args'                => $id_arg,
+		));
+
+		// Title and description: GET reads, PUT or POST writes (POST since 1.0.85).
 		register_rest_route( 'dukkan-seo/v1', '/posts/(?P<id>\d+)/title', array(
-			'methods'             => 'PUT',
-			'callback'            => array( $this, 'update_title' ),
-			'permission_callback' => '__return_true',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( $this, 'get_post_seo' ),
+				'permission_callback' => array( $this, 'can_edit_post' ),
+				'args'                => $id_arg,
+			),
+			array(
+				'methods'             => 'PUT, POST, PATCH',
+				'callback'            => array( $this, 'update_title' ),
+				'permission_callback' => array( $this, 'can_edit_post' ),
+				'args'                => $id_arg,
+			),
 		));
 
 		register_rest_route( 'dukkan-seo/v1', '/posts/(?P<id>\d+)/description', array(
-			'methods'             => 'PUT',
-			'callback'            => array( $this, 'update_description' ),
-			'permission_callback' => '__return_true',
+			array(
+				'methods'             => 'GET',
+				'callback'            => array( $this, 'get_post_seo' ),
+				'permission_callback' => array( $this, 'can_edit_post' ),
+				'args'                => $id_arg,
+			),
+			array(
+				'methods'             => 'PUT, POST, PATCH',
+				'callback'            => array( $this, 'update_description' ),
+				'permission_callback' => array( $this, 'can_edit_post' ),
+				'args'                => $id_arg,
+			),
 		));
+	}
+
+	/**
+	 * Only signed-in users (store API keys or a logged-in admin) who may edit
+	 * this post can read or change its SEO. Before 1.0.85 these routes were open.
+	 *
+	 * @since  1.0.85
+	 * @param  WP_REST_Request $request Incoming request.
+	 * @return true|WP_Error
+	 */
+	public function can_edit_post( $request ) {
+		$post_id = (int) $request->get_param( 'id' );
+
+		if ( ! is_user_logged_in() ) {
+			return new WP_Error( 'rest_forbidden', 'Sign in with the store API keys.', array( 'status' => 401 ) );
+		}
+
+		if ( ! get_post( $post_id ) ) {
+			return new WP_Error( 'post_not_found', 'Post not found.', array( 'status' => 404 ) );
+		}
+
+		if ( ! current_user_can( 'edit_post', $post_id ) ) {
+			return new WP_Error( 'rest_forbidden', 'You cannot edit this post.', array( 'status' => 403 ) );
+		}
+
+		return true;
+	}
+
+	/**
+	 * GET /posts/{id}[/title|/description] — current SEO values of one post.
+	 *
+	 * @since  1.0.85
+	 * @param  WP_REST_Request $request Incoming request.
+	 * @return WP_REST_Response
+	 */
+	public function get_post_seo( $request ) {
+		$post_id = (int) $request->get_param( 'id' );
+		$meta    = get_post_meta( $post_id, self::META_KEY, true );
+		$meta    = is_array( $meta ) ? $meta : array();
+
+		return new WP_REST_Response( array(
+			'id'          => $post_id,
+			'title'       => isset( $meta['title'] ) ? (string) $meta['title'] : '',
+			'description' => isset( $meta['description'] ) ? (string) $meta['description'] : '',
+			'noindex'     => ! empty( $meta['noindex'] ),
+			'canonical'   => isset( $meta['canonical'] ) ? (string) $meta['canonical'] : '',
+		), 200 );
 	}
 
 	/**
